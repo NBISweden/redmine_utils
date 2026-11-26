@@ -34,7 +34,9 @@ import yaml
 import pandas as pd
 import datetime
 import seaborn as sns
+import numpy as np
 from IPython.display import display, Markdown
+
 
 # get path to import the Redmine API tools
 lib_path = os.path.split(os.getcwd())[0] + "/lib"
@@ -218,16 +220,23 @@ for user in allTimeLog.keys():
 
     # Calculate proportion absence 
     abs = raw.groupby(["Presence","Output"]).sum()
+    abs.reset_index(inplace=True)
 
-    # if the person only has absence reported, the plotting will not work. 
-    # Just display what is reported and continue.
-    if abs.shape[0] != 3:
+    # set new index. based on Presence and Output columns combined
+    conditions = [
+      ~abs["Presence"],                      # Presence False
+      abs["Presence"] & abs["Output"],       # both True
+      abs["Presence"] & ~abs["Output"]       # Presence True, Output False
+    ]
+    choices = ["Absent", "Output", "Internal"]
+    abs["Category"] = np.select(conditions, choices, default="Unknown")
+    abs.index = abs.Category
+
+    if len(abs.Category) == 1 and abs.Category[0] == "Absent":
       display(Markdown(f" "))
-      display(Markdown(f"The user does not have all types of time logged "))
+      display(Markdown(f"The user only has Absence logged in the period "))
       display(abs)
-      continue
-
-    abs.index = ["Absent","Internal", "Output"]  
+      continue      
 
     # Proportion output within the present hours
     pres = raw.loc[raw.Presence]
@@ -261,7 +270,9 @@ for user in allTimeLog.keys():
 
     # print total time    
     total_time = abs["Total time"].sum()
-    abs_time = abs.loc["Absent"]["Total time"]
+    abs_time = 0
+    if any(abs.index.str.contains("Abs")):
+      abs_time = abs.loc["Absent"]["Total time"]
     display(Markdown(f" "))
     display(Markdown(f"{user} has reported {round(total_time)} and worked {round(total_time - abs_time)} hours. Reported time is {round(total_time/approxJobHours * 100,1)}% of expected"))
 
