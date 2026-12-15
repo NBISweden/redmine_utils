@@ -9,6 +9,12 @@ multiple emails, as well as updating the project description to indicate that th
 python3 script_send_out_user_survey_to_closed_projects.py -c config.yaml -s 2025-03-04 -e 2025-10-12
 ```
 
+The email is sent as HTML (template and logo in `email_templates/`) with a plain-text fallback.
+To check how it looks before sending, write a preview and open it in a browser (no Redmine/SMTP access needed):
+```bash
+python3 scripts/send_out_user_survey_to_closed_projects.py --preview preview.html [-n "BioImage Informatics"]
+```
+
 ### Last run
 
 To keep track of start and end points.

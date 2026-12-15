@@ -9,9 +9,13 @@ lib_dir = Path(__file__).parent.parent / "lib"
 sys.path.append(str(lib_dir))
 
 from Redmine_apis import Redmine_server_api
+from email.mime.image import MIMEImage
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import make_msgid
 from pprint import pprint
 import argparse
+import base64
 import datetime
 import logging
 import os
@@ -41,9 +45,36 @@ NBIS Support Team
 
 email_template = jinja2.Template(email_template_text)
 
+# HTML version of the email (the plain text above is kept as the fallback part)
+email_template_dir = Path(__file__).parent / "email_templates"
+html_template = jinja2.Environment(
+    loader=jinja2.FileSystemLoader(email_template_dir),
+    autoescape=True,  # project names come from Redmine, escape them
+).get_template("user_survey.html.j2")
+logo_bytes = (email_template_dir / "nbis_logo.png").read_bytes()
+
+
+def build_survey_email(project_name, nbis_subunit_name, form_url, logo_cid):
+    """Return a multipart/related message (text + HTML alternatives, inline logo)."""
+    template_vars = dict(project_name=project_name, nbis_subunit_name=nbis_subunit_name, form_url=form_url)
+    text_body = email_template.render(**template_vars)
+    html_body = html_template.render(**template_vars, logo_src=f"cid:{logo_cid[1:-1]}")
+
+    alternative = MIMEMultipart('alternative')
+    alternative.attach(MIMEText(text_body, 'plain', 'utf-8'))
+    alternative.attach(MIMEText(html_body, 'html', 'utf-8'))
+
+    msg = MIMEMultipart('related')
+    msg.attach(alternative)
+    logo = MIMEImage(logo_bytes, 'png')
+    logo.add_header('Content-ID', logo_cid)
+    logo.add_header('Content-Disposition', 'inline', filename='nbis_logo.png')
+    msg.attach(logo)
+    return msg, text_body
+
 # load arguments
 parser = argparse.ArgumentParser()
-parser.add_argument('-c', '--config', help='Path to the YAML config file', required=True)
+parser.add_argument('-c', '--config', help='Path to the YAML config file (required unless --preview is used)')
 parser.add_argument('-s', '--start-date', help='Start date in YYYY-MM-DD format')
 parser.add_argument('-e', '--end-date', help='End date in YYYY-MM-DD format')
 parser.add_argument('-i', '--issue-id', help='If set, only process these specific issue IDs (comma-separated)', default=None)
@@ -51,7 +82,24 @@ parser.add_argument('-f', '--form-url', help='URL to the survey form', default='
 parser.add_argument('-d', '--dry-run', action='store_true', help='Dry run mode, do not send emails or update issues')
 parser.add_argument('-n', '--nbis-subunit-name', help='Name of the NBIS subunit to include in the email (e.g., "Core Facilities", "Data Management")', default=None)
 parser.add_argument('-v', '--verbose', action='store_true', help='Enable verbose output')
+parser.add_argument('-p', '--preview', metavar='HTML_FILE', help='Write a preview of the HTML email to this file and exit (no Redmine or SMTP access needed)')
 args = parser.parse_args()
+
+nbis_subunit_suffix = f" {args.nbis_subunit_name}" if args.nbis_subunit_name else ""
+
+if args.preview:
+    preview_html = html_template.render(
+        project_name="Example project: single-cell RNA-seq analysis of zebrafish development",
+        nbis_subunit_name=nbis_subunit_suffix,
+        form_url=args.form_url,
+        logo_src="data:image/png;base64," + base64.b64encode(logo_bytes).decode('ascii'),
+    )
+    Path(args.preview).write_text(preview_html, encoding='utf-8')
+    logger.info(f'Preview written to {args.preview}')
+    sys.exit(0)
+
+if not args.config:
+    parser.error('the following arguments are required: -c/--config')
 
 if args.verbose:
     logger.setLevel(logging.DEBUG)
@@ -186,15 +234,14 @@ for issue in resolved_issues:
         logger.warning(f'{issue['project']['name']} - {issue["id"]}: No PI email found, skipping ({issue_url})')
         continue
 
-    # prepare email body
-    email_body = email_template.render(project_name=issue['subject'], nbis_subunit_name=f" {args.nbis_subunit_name}" if args.nbis_subunit_name else "", form_url=args.form_url)
+    # prepare email (plain text + HTML with inline logo)
+    msg, email_body = build_survey_email(project_name=issue['subject'], nbis_subunit_name=nbis_subunit_suffix, form_url=args.form_url, logo_cid=make_msgid(domain='nbis.se'))
 
     # send email
-    email_subject = f"NBIS{f" {args.nbis_subunit_name}" if args.nbis_subunit_name else ""} User Survey - Feedback for \'{issue['subject']}'"
+    email_subject = f"NBIS{nbis_subunit_suffix} User Survey - Feedback for '{issue['subject']}'"
     logger.debug(f'Preparing to send email to {pi_email} for issue {issue["id"]}')
     logger.debug(f'Email subject: {email_subject}')
     logger.debug(f'Email body:\n{email_body}')
-    msg = MIMEText(email_body)
     msg['Subject'] = email_subject
     # add a from address with a name
     msg['From'] = f"NBIS Support System <{config['smtp_user']}>"
