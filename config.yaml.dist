@@ -1,3 +1,6 @@
+# obs, if you are giving LLMs acces to the folder
+# this file needs to be outside of the repo folder so that api keys do not leak!
+
 url: "https://redmine.url"
 api_key: "aehaeh7ae98hae978h59a7e6"
 
